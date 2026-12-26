@@ -1,0 +1,67 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract concept site
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p extracted _site
+          unzip -o latinas-cleaning-concept.zip -d extracted
+          echo "Extracted files:"
+          find extracted -type f | sort
+          python3 - <<'PY'
+          import os, shutil, pathlib
+          root = pathlib.Path('extracted')
+          indexes = sorted(root.rglob('index.html'), key=lambda p: (len(p.parts), str(p)))
+          if not indexes:
+              indexes = sorted(root.rglob('index.htm'), key=lambda p: (len(p.parts), str(p)))
+          if indexes:
+              src = indexes[0].parent
+          else:
+              htmls = sorted(list(root.rglob('*.html')) + list(root.rglob('*.htm')), key=lambda p: (len(p.parts), str(p)))
+              if not htmls:
+                  raise SystemExit('No HTML file found in zip')
+              src = htmls[0].parent
+          print(f'Publishing from: {src}')
+          dest = pathlib.Path('_site')
+          for item in src.iterdir():
+              target = dest / item.name
+              if item.is_dir():
+                  shutil.copytree(item, target, dirs_exist_ok=True)
+              else:
+                  shutil.copy2(item, target)
+          if not (dest / 'index.html').exists():
+              htmls = sorted(list(dest.glob('*.html')) + list(dest.glob('*.htm')))
+              if htmls:
+                  shutil.copy2(htmls[0], dest / 'index.html')
+          (dest / '.nojekyll').touch()
+          PY
+          echo "Site files:"
+          find _site -type f | sort
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
